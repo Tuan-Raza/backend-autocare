@@ -60,6 +60,9 @@ async function runTestSuite() {
         }
         const user = users[0];
 
+        // Format tanggal test dinamis agar tidak kena limit slot
+        const testDate = new Date(Date.now() + 86400000 * 30).toISOString().split('T')[0];
+
         // Cari atau buat admin test
         let [admins] = await db.query("SELECT id, nama, email FROM users WHERE role = 'admin' LIMIT 1");
         if (admins.length === 0) {
@@ -105,7 +108,7 @@ async function runTestSuite() {
             userId: user.id,
             kendaraanId,
             bengkelId,
-            tanggalBooking: "2026-11-28",
+            tanggalBooking: testDate,
             jamBooking: "09:00:00",
             layanan: layanans.map((l) => ({ id: l.id, qty: 1 })),
         });
@@ -180,7 +183,7 @@ async function runTestSuite() {
             userId: user.id,
             kendaraanId,
             bengkelId,
-            tanggalBooking: "2026-11-28",
+            tanggalBooking: testDate,
             jamBooking: "10:00:00",
             layanan: [layanans[0]],
         });
@@ -226,7 +229,7 @@ async function runTestSuite() {
             userId: user.id,
             kendaraanId,
             bengkelId,
-            tanggalBooking: "2026-11-28",
+            tanggalBooking: testDate,
             jamBooking: "11:00:00",
             layanan: [layanans[0]],
         });
