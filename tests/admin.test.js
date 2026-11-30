@@ -133,10 +133,11 @@ it("requireAdmin harus meloloskan user dengan role admin", async () => {
 
     await requireAdmin(req, res, next);
 
-    expect(db.query).toHaveBeenCalledWith(
-        "SELECT id, nama, email, role, status FROM users WHERE id = ? LIMIT 1",
-        [10]
-    );
+    // Ubah baris 136-139 menjadi seperti ini:
+expect(db.query).toHaveBeenCalledWith(
+    "SELECT id, nama, email, role, status, is_active, cabang_bengkel FROM users WHERE id = ? LIMIT 1",
+    [10]
+);
     expect(next).toHaveBeenCalled();
     expect(req.user.role).toBe("admin");
     expect(req.user.nama).toBe("Admin AutoCare");
