@@ -46,6 +46,47 @@ describe('White Box Testing: Fungsi Booking Servis', () => {
         expect(db.getConnection).not.toHaveBeenCalled();
     });
 
+    it.each([
+        ['user_id', ''],
+        ['kendaraan_id', null],
+        ['bengkel_id', 0],
+        ['tanggal_booking', ''],
+        ['jam_booking', ''],
+        ['layanan', null],
+    ])('Cabang validasi: 400 jika field %s tidak valid', async (field, value) => {
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            tanggal_booking: '2026-12-05',
+            jam_booking: '10:00:00',
+            layanan: [{ id: 1 }],
+            [field]: value,
+        };
+
+        await createBooking(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(db.getConnection).not.toHaveBeenCalled();
+    });
+
+    it('Cabang 2a: Mengembalikan 404 jika user tidak ditemukan', async () => {
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            tanggal_booking: '2026-12-05',
+            jam_booking: '10:00:00',
+            layanan: [{ id: 1 }],
+        };
+        connection.query.mockResolvedValueOnce([[]]);
+
+        await createBooking(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(connection.rollback).toHaveBeenCalledOnce();
+    });
+
     it('Cabang 2: Mengembalikan 404 jika kendaraan tidak ditemukan di database', async () => {
         req.body = {
             user_id: 1,
@@ -68,6 +109,26 @@ describe('White Box Testing: Fungsi Booking Servis', () => {
                 success: false,
             })
         );
+        expect(connection.rollback).toHaveBeenCalledOnce();
+    });
+
+    it('Cabang 2b: Mengembalikan 404 jika bengkel tidak ditemukan atau tidak aktif', async () => {
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            tanggal_booking: '2026-12-05',
+            jam_booking: '10:00:00',
+            layanan: [{ id: 1 }],
+        };
+        connection.query
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[]]);
+
+        await createBooking(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(404);
         expect(connection.rollback).toHaveBeenCalledOnce();
     });
 
@@ -150,6 +211,97 @@ describe('White Box Testing: Fungsi Booking Servis', () => {
         expect(connection.release).toHaveBeenCalledOnce();
     });
 
+    it('Cabang 4a: Membuat slot jadwal otomatis jika slot belum tersedia', async () => {
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            tanggal_booking: '2026-12-05T00:00:00.000Z',
+            jam_booking: '10:00',
+            layanan: [{ id: 3 }],
+        };
+
+        connection.query
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[]])
+            .mockResolvedValueOnce([{ insertId: 12 }])
+            .mockResolvedValueOnce([[{ id: 3, nama_layanan: 'Servis', harga: 50000 }]])
+            .mockResolvedValueOnce([{ insertId: 16 }])
+            .mockResolvedValueOnce([{}])
+            .mockResolvedValueOnce([{}]);
+
+        await createBooking(req, res);
+
+        expect(connection.query).toHaveBeenNthCalledWith(
+            5,
+            expect.stringContaining('INSERT INTO jadwal'),
+            [1, '2026-12-05', '10:00:00']
+        );
+        expect(res.status).toHaveBeenCalledWith(201);
+        expect(connection.commit).toHaveBeenCalledOnce();
+    });
+
+    it('Cabang 4b: Mengembalikan 400 jika detail layanan tidak valid', async () => {
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            jadwal_id: 12,
+            tanggal_booking: '2026-12-05',
+            jam_booking: '10:00:00',
+            layanan: [{ id: 'bukan-id', qty: 1 }],
+        };
+        connection.query
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[
+                {
+                    id: 12,
+                    tanggal: '2026-12-05',
+                    jam: '10:00:00',
+                    tersedia: 2,
+                },
+            ]]);
+
+        await createBooking(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(connection.rollback).toHaveBeenCalledOnce();
+    });
+
+    it('Cabang 4c: Mengembalikan 404 jika layanan tidak ditemukan atau tidak aktif', async () => {
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            jadwal_id: 12,
+            tanggal_booking: '2026-12-05',
+            jam_booking: '10:00:00',
+            layanan: [{ id: 3 }],
+        };
+        connection.query
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[{ id: 1 }]])
+            .mockResolvedValueOnce([[
+                {
+                    id: 12,
+                    tanggal: '2026-12-05',
+                    jam: '10:00:00',
+                    tersedia: 2,
+                },
+            ]])
+            .mockResolvedValueOnce([[]]);
+
+        await createBooking(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(404);
+        expect(connection.rollback).toHaveBeenCalledOnce();
+    });
+
     it('Cabang 5: Mengembalikan 500 jika terjadi kesalahan server atau database (Try-Catch)', async () => {
         req.body = {
             user_id: 1,
@@ -174,5 +326,25 @@ describe('White Box Testing: Fungsi Booking Servis', () => {
         );
         expect(connection.rollback).toHaveBeenCalledOnce();
         expect(connection.release).toHaveBeenCalledOnce();
+    });
+
+    it('Cabang 5a: Mengembalikan 500 jika gagal mendapatkan koneksi database', async () => {
+        db.getConnection.mockRejectedValueOnce(
+            new Error('Database Connection Failed')
+        );
+        req.body = {
+            user_id: 1,
+            kendaraan_id: 1,
+            bengkel_id: 1,
+            tanggal_booking: '2026-12-05',
+            jam_booking: '10:00:00',
+            layanan: [{ id: 1 }],
+        };
+
+        await createBooking(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(connection.rollback).not.toHaveBeenCalled();
+        expect(connection.release).not.toHaveBeenCalled();
     });
 });
