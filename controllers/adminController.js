@@ -260,6 +260,61 @@ const getDashboard = async (req, res) => {
 // ==========================================
 
 /**
+ * POST /api/admin/users
+ * Body: { nama, email, password, no_hp, role, status }
+ */
+const createUser = async (req, res) => {
+    try {
+        const { nama, email, password, no_hp, role = "user", status = "aktif" } = req.body;
+
+        if (!nama || !nama.trim()) {
+            return res.status(400).json({ success: false, message: "Nama lengkap wajib diisi" });
+        }
+        if (!email || !email.trim()) {
+            return res.status(400).json({ success: false, message: "Email wajib diisi" });
+        }
+        if (!password || password.length < 6) {
+            return res.status(400).json({ success: false, message: "Password minimal 6 karakter" });
+        }
+
+        const emailClean = email.trim().toLowerCase();
+
+        // Check if email already registered
+        const [existing] = await db.query("SELECT id FROM users WHERE LOWER(email) = ?", [emailClean]);
+        if (existing.length > 0) {
+            return res.status(409).json({ success: false, message: "Email sudah terdaftar" });
+        }
+
+        const hashedPassword = await bcrypt.hash(password, 10);
+        const [result] = await db.query(
+            `INSERT INTO users (nama, email, password, no_hp, role, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+            [nama.trim(), emailClean, hashedPassword, no_hp ? no_hp.trim() : null, role, status]
+        );
+
+        return res.status(201).json({
+            success: true,
+            message: "Pengguna baru berhasil ditambahkan",
+            data: {
+                id: result.insertId,
+                nama: nama.trim(),
+                email: emailClean,
+                no_hp: no_hp ? no_hp.trim() : null,
+                role,
+                status,
+            },
+        });
+    } catch (err) {
+        console.error("createUser error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal menambahkan pengguna baru",
+            error: err.message,
+        });
+    }
+};
+
+/**
  * GET /api/admin/users
  * Query params: q (search string), role, status, page, limit
  */
@@ -576,6 +631,86 @@ const getVehicles = async (req, res) => {
     }
 };
 
+/**
+ * PUT /api/admin/vehicles/:id
+ * Body: { merek, model, tahun, nomor_polisi, kilometer }
+ */
+const updateVehicle = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { merek, model, tahun, nomor_polisi, kilometer } = req.body;
+
+        const [existing] = await db.query("SELECT * FROM kendaraan WHERE id = ?", [id]);
+        if (existing.length === 0) {
+            return res.status(404).json({ success: false, message: "Kendaraan tidak ditemukan" });
+        }
+
+        if (!nomor_polisi || !nomor_polisi.trim()) {
+            return res.status(400).json({ success: false, message: "Nomor polisi wajib diisi" });
+        }
+
+        await db.query(
+            `UPDATE kendaraan
+             SET merek = COALESCE(?, merek),
+                 model = COALESCE(?, model),
+                 tahun = COALESCE(?, tahun),
+                 nomor_polisi = COALESCE(?, nomor_polisi),
+                 kilometer = COALESCE(?, kilometer),
+                 updated_at = NOW()
+             WHERE id = ?`,
+            [merek, model, tahun, nomor_polisi.trim().toUpperCase(), kilometer, id]
+        );
+
+        return res.json({
+            success: true,
+            message: "Data kendaraan berhasil diperbarui",
+        });
+    } catch (err) {
+        console.error("updateVehicle error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal memperbarui kendaraan",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * DELETE /api/admin/vehicles/:id
+ */
+const deleteVehicle = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const [existing] = await db.query("SELECT * FROM kendaraan WHERE id = ?", [id]);
+        if (existing.length === 0) {
+            return res.status(404).json({ success: false, message: "Kendaraan tidak ditemukan" });
+        }
+
+        // Check if vehicle has bookings
+        const [bookings] = await db.query("SELECT COUNT(*) AS total FROM booking WHERE kendaraan_id = ?", [id]);
+        if (bookings[0]?.total > 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Kendaraan tidak dapat dihapus karena memiliki riwayat booking/servis terkait.",
+            });
+        }
+
+        await db.query("DELETE FROM kendaraan WHERE id = ?", [id]);
+        return res.json({
+            success: true,
+            message: "Kendaraan berhasil dihapus",
+        });
+    } catch (err) {
+        console.error("deleteVehicle error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal menghapus kendaraan",
+            error: err.message,
+        });
+    }
+};
+
 // ==========================================
 // 5. BOOKING MANAGEMENT
 // ==========================================
@@ -752,6 +887,37 @@ const updateBookingStatus = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Gagal mengubah status booking",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * DELETE /api/admin/bookings/:id
+ */
+const deleteBooking = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const [existing] = await db.query("SELECT * FROM booking WHERE id = ?", [id]);
+        if (existing.length === 0) {
+            return res.status(404).json({ success: false, message: "Booking tidak ditemukan" });
+        }
+
+        // Delete associated details & payments first
+        await db.query("DELETE FROM booking_detail WHERE booking_id = ?", [id]);
+        await db.query("DELETE FROM payments WHERE booking_id = ?", [id]);
+        await db.query("DELETE FROM booking WHERE id = ?", [id]);
+
+        return res.json({
+            success: true,
+            message: "Data booking berhasil dihapus",
+        });
+    } catch (err) {
+        console.error("deleteBooking error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal menghapus booking",
             error: err.message,
         });
     }
@@ -1294,11 +1460,15 @@ module.exports = {
     getDashboard,
     getUsers,
     getUserDetail,
+    createUser,
     updateUser,
     deleteUser,
     getVehicles,
+    updateVehicle,
+    deleteVehicle,
     getBookings,
     updateBookingStatus,
+    deleteBooking,
     getServiceHistory,
     getPayments,
     verifyPayment,

@@ -21,16 +21,20 @@ router.get("/dashboard", adminController.getDashboard);
 
 // Users
 router.get("/users", adminController.getUsers);
+router.post("/users", adminController.createUser);
 router.get("/users/:id", adminController.getUserDetail);
 router.put("/users/:id", adminController.updateUser);
 router.delete("/users/:id", adminController.deleteUser);
 
 // Vehicles
 router.get("/vehicles", adminController.getVehicles);
+router.put("/vehicles/:id", adminController.updateVehicle);
+router.delete("/vehicles/:id", adminController.deleteVehicle);
 
 // Bookings
 router.get("/bookings", adminController.getBookings);
 router.put("/bookings/:id/status", adminController.updateBookingStatus);
+router.delete("/bookings/:id", adminController.deleteBooking);
 
 // Service History
 router.get("/service-history", adminController.getServiceHistory);
