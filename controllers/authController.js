@@ -428,7 +428,8 @@ const login = async (req, res) => {
         }
 
         // Tentukan role dari database secara pasti (default 'user' jika null)
-        const verifiedRole = (user.role === "admin" || user.role === "super_admin") ? user.role : "user";
+        const rawRole = String(user.role || "").trim().toLowerCase();
+        const verifiedRole = (rawRole === "admin" || rawRole === "super_admin") ? rawRole : "user";
 
         // Generate JWT token yang memuat identitas dan role yang terverifikasi
         const token = jwt.sign(
