@@ -206,7 +206,7 @@ const getJadwal = async (req, res) => {
 // POST /api/booking
 // =====================================================
 const createBooking = async (req, res) => {
-    const connection = await db.getConnection();
+    let connection;
 
     try {
         // Mendukung camelCase dan snake_case secara fleksibel
@@ -249,6 +249,7 @@ const createBooking = async (req, res) => {
             });
         }
 
+        connection = await db.getConnection();
         await connection.beginTransaction();
 
         // -------------------------------------------------
@@ -583,7 +584,9 @@ const createBooking = async (req, res) => {
         });
 
     } catch (error) {
-        await connection.rollback();
+        if (connection) {
+            await connection.rollback();
+        }
 
         console.error("Create Booking Error:", error);
 
@@ -593,7 +596,9 @@ const createBooking = async (req, res) => {
             error: error.message,
         });
     } finally {
-        connection.release();
+        if (connection) {
+            connection.release();
+        }
     }
 };
 
