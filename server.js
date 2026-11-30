@@ -13,6 +13,7 @@ const bookingRoutes = require("./routes/booking");
 const paymentRoutes = require("./routes/payment");
 const emailChangeRoutes = require("./routes/emailChange");
 const adminRoutes = require("./routes/admin");
+const notificationRoutes = require("./routes/notification");
 testConnection();
 const app = express();
 
@@ -50,6 +51,8 @@ app.use(
     emailChangeRoutes
 );
 app.use("/api/admin", adminRoutes);
+app.use("/api/notifications", notificationRoutes);
+app.use("/api/notifikasi", notificationRoutes);
 
 
 // =========================

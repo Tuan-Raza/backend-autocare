@@ -1,4 +1,5 @@
 const { db } = require("../config/database");
+const { notifyBookingStatusChanged } = require("../utils/notificationService");
 
 // =====================================================
 // GET BENGKEL AKTIF
@@ -572,6 +573,13 @@ const createBooking = async (req, res) => {
         // -------------------------------------------------
         await connection.commit();
 
+        // -------------------------------------------------
+        // OTOMATISASI NOTIFIKASI BOOKING BARU (REAL-TIME)
+        // -------------------------------------------------
+        notifyBookingStatusChanged(bookingId, "menunggu").catch((e) =>
+            console.error("Notify booking created error:", e.message)
+        );
+
         res.status(201).json({
             success: true,
             message: "Booking berhasil dibuat",
@@ -817,6 +825,11 @@ const cancelBooking = async (req, res) => {
 
         await connection.commit();
         connection.release();
+
+        // Notifikasi pembatalan booking
+        notifyBookingStatusChanged(id, "dibatalkan", "Dibatalkan oleh pengguna").catch((e) =>
+            console.error("Notify booking cancelled error:", e.message)
+        );
 
         res.json({
             success: true,

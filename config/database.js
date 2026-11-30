@@ -190,6 +190,33 @@ const testConnection = async () => {
                 )
             `);
 
+            // Migration Push Notification Token on users table
+            await ensureColumn(
+                connection,
+                "users",
+                "push_token",
+                "VARCHAR(255) NULL"
+            );
+
+            // Tabel Notifikasi Pengguna AutoCare
+            await connection.query(`
+                CREATE TABLE IF NOT EXISTS notifications (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    user_id INT NOT NULL,
+                    booking_id INT NULL,
+                    title VARCHAR(255) NOT NULL,
+                    message TEXT NOT NULL,
+                    type VARCHAR(50) NOT NULL DEFAULT 'booking_status',
+                    is_read TINYINT(1) NOT NULL DEFAULT 0,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    INDEX idx_user_id (user_id),
+                    INDEX idx_booking_id (booking_id),
+                    INDEX idx_is_read (is_read),
+                    INDEX idx_created_at (created_at)
+                )
+            `);
+
             console.log("Database migrations checked successfully!");
         } catch (tableErr) {
             console.error("Migration warning:", tableErr.message);

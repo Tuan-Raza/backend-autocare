@@ -2,6 +2,7 @@ const { db } = require("../config/database");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("../middleware/authMiddleware");
+const { notifyBookingStatusChanged } = require("../utils/notificationService");
 
 // Helper Audit Trail Logger
 const logAudit = async (adminId, adminName, adminRole, action, targetType, targetId, details) => {
@@ -920,6 +921,13 @@ const updateBookingStatus = async (req, res) => {
             await db.query(
                 "UPDATE payments SET transaction_status = 'settlement', status_verifikasi = 'terverifikasi', settlement_time = NOW() WHERE booking_id = ? AND transaction_status != 'settlement'",
                 [id]
+            );
+        }
+
+        // Otomatis buat dan kirim notifikasi jika status benar-benar berubah (hindari duplikasi)
+        if (currentBooking.status !== status) {
+            notifyBookingStatusChanged(id, status, note).catch((e) =>
+                console.error("Error triggering booking notification:", e.message)
             );
         }
 
