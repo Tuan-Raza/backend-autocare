@@ -67,13 +67,20 @@ const testConnection = async () => {
                 "INT DEFAULT 0"
             );
 
-            // Migration Admin Panel
+            // Migration Admin Panel & Super Admin (Multi-Admin)
             await ensureColumn(
                 connection,
                 "users",
                 "role",
-                "ENUM('user', 'admin') DEFAULT 'user'"
+                "VARCHAR(50) NOT NULL DEFAULT 'user'"
             );
+
+            // Perluas tipe kolom role jika sebelumnya ENUM agar mendukung 'super_admin'
+            try {
+                await connection.query(
+                    "ALTER TABLE users MODIFY COLUMN role VARCHAR(50) NOT NULL DEFAULT 'user'"
+                );
+            } catch (_) {}
 
             await ensureColumn(
                 connection,
@@ -84,9 +91,59 @@ const testConnection = async () => {
 
             await ensureColumn(
                 connection,
+                "users",
+                "is_active",
+                "TINYINT(1) NOT NULL DEFAULT 1"
+            );
+
+            await ensureColumn(
+                connection,
+                "users",
+                "cabang_bengkel",
+                "VARCHAR(100) DEFAULT 'AutoCare Cikarang'"
+            );
+
+            // Migrasi otomatis: Jadikan akun admin utama yang sudah ada saat ini sebagai Super Admin
+            try {
+                await connection.query(
+                    "UPDATE users SET role = 'super_admin' WHERE role = 'admin'"
+                );
+            } catch (_) {}
+
+            // Migration Booking Audit Trail
+            await ensureColumn(
+                connection,
                 "booking",
                 "catatan_admin",
                 "TEXT NULL"
+            );
+
+            await ensureColumn(
+                connection,
+                "booking",
+                "processed_by",
+                "INT NULL"
+            );
+
+            await ensureColumn(
+                connection,
+                "booking",
+                "processed_by_name",
+                "VARCHAR(150) NULL"
+            );
+
+            await ensureColumn(
+                connection,
+                "booking",
+                "processed_by_role",
+                "VARCHAR(50) NULL"
+            );
+
+            await ensureColumn(
+                connection,
+                "booking",
+                "processed_at",
+                "DATETIME NULL"
             );
 
             // Migration Payment QRIS & COD
@@ -107,9 +164,31 @@ const testConnection = async () => {
             await ensureColumn(
                 connection,
                 "payments",
+                "verified_by_role",
+                "VARCHAR(50) NULL"
+            );
+
+            await ensureColumn(
+                connection,
+                "payments",
                 "catatan_penolakan",
                 "TEXT NULL"
             );
+
+            // Tabel Admin Audit Trail
+            await connection.query(`
+                CREATE TABLE IF NOT EXISTS admin_audit_logs (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    admin_id INT NOT NULL,
+                    admin_name VARCHAR(150) NOT NULL,
+                    admin_role VARCHAR(50) NOT NULL,
+                    action VARCHAR(100) NOT NULL,
+                    target_type VARCHAR(50) NOT NULL,
+                    target_id VARCHAR(50) NULL,
+                    details TEXT NULL,
+                    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                )
+            `);
 
             console.log("Database migrations checked successfully!");
         } catch (tableErr) {

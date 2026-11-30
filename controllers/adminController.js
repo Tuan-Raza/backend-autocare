@@ -3,6 +3,27 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("../middleware/authMiddleware");
 
+// Helper Audit Trail Logger
+const logAudit = async (adminId, adminName, adminRole, action, targetType, targetId, details) => {
+    try {
+        await db.query(
+            `INSERT INTO admin_audit_logs (admin_id, admin_name, admin_role, action, target_type, target_id, details)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+                adminId,
+                adminName || "Admin AutoCare",
+                adminRole || "admin",
+                action,
+                targetType,
+                String(targetId || ""),
+                typeof details === "object" ? JSON.stringify(details) : String(details || ""),
+            ]
+        );
+    } catch (err) {
+        console.warn("logAudit warning (non-fatal):", err.message);
+    }
+};
+
 // ==========================================
 // 1. ADMIN AUTHENTICATION
 // ==========================================
@@ -25,7 +46,7 @@ const login = async (req, res) => {
         const emailClean = email.trim().toLowerCase();
 
         const [users] = await db.query(
-            "SELECT id, nama, email, password, role, status FROM users WHERE LOWER(email) = ?",
+            "SELECT id, nama, email, password, role, status, is_active, cabang_bengkel FROM users WHERE LOWER(email) = ?",
             [emailClean]
         );
 
@@ -38,8 +59,8 @@ const login = async (req, res) => {
 
         const user = users[0];
 
-        // Check if role is admin
-        if (user.role !== "admin") {
+        // Check if role is admin or super_admin
+        if (user.role !== "admin" && user.role !== "super_admin") {
             return res.status(403).json({
                 success: false,
                 message: "Akses ditolak: Akun Anda bukan administrator",
@@ -47,7 +68,7 @@ const login = async (req, res) => {
         }
 
         // Check status
-        if (user.status === "nonaktif") {
+        if (user.status === "nonaktif" || user.is_active === 0) {
             return res.status(403).json({
                 success: false,
                 message: "Akun administrator telah dinonaktifkan",
@@ -69,10 +90,14 @@ const login = async (req, res) => {
                 email: user.email,
                 nama: user.nama,
                 role: user.role,
+                cabang_bengkel: user.cabang_bengkel || "AutoCare Cikarang",
             },
             JWT_SECRET,
             { expiresIn: "7d" }
         );
+
+        // Catat jejak login di audit trail
+        await logAudit(user.id, user.nama, user.role, "LOGIN", "auth", user.id, "Admin berhasil login ke panel");
 
         return res.json({
             success: true,
@@ -83,6 +108,9 @@ const login = async (req, res) => {
                 nama: user.nama,
                 email: user.email,
                 role: user.role,
+                cabang_bengkel: user.cabang_bengkel || "AutoCare Cikarang",
+                status: user.status || "aktif",
+                is_active: user.is_active !== undefined ? user.is_active : 1,
             },
         });
     } catch (err) {
@@ -102,7 +130,7 @@ const login = async (req, res) => {
 const getMe = async (req, res) => {
     try {
         const [users] = await db.query(
-            "SELECT id, nama, email, no_hp, role, status, created_at FROM users WHERE id = ?",
+            "SELECT id, nama, email, no_hp, role, status, is_active, cabang_bengkel, created_at FROM users WHERE id = ?",
             [req.user.id]
         );
 
@@ -180,6 +208,10 @@ const getDashboard = async (req, res) => {
                 b.total_harga,
                 b.status,
                 b.catatan_admin,
+                b.processed_by,
+                b.processed_by_name,
+                b.processed_by_role,
+                b.processed_at,
                 b.created_at,
                 u.nama AS nama_pelanggan,
                 u.email AS email_pelanggan,
@@ -736,6 +768,10 @@ const getBookings = async (req, res) => {
                 b.total_harga,
                 b.status,
                 b.catatan_admin,
+                b.processed_by,
+                b.processed_by_name,
+                b.processed_by_role,
+                b.processed_at,
                 b.created_at,
                 b.updated_at,
                 u.nama AS nama_pelanggan,
@@ -859,9 +895,24 @@ const updateBookingStatus = async (req, res) => {
         // Validasi pembatalan harus ada alasan jika status dibatalkan
         let note = catatan_admin !== undefined ? catatan_admin : currentBooking.catatan_admin;
 
+        const adminId = req.user?.id || null;
+        const adminName = req.user?.nama || "Admin AutoCare";
+        const adminRole = req.user?.role || "admin";
+
         await db.query(
-            "UPDATE booking SET status = ?, catatan_admin = ?, updated_at = NOW() WHERE id = ?",
-            [status, note, id]
+            "UPDATE booking SET status = ?, catatan_admin = ?, processed_by = ?, processed_by_name = ?, processed_by_role = ?, processed_at = NOW(), updated_at = NOW() WHERE id = ?",
+            [status, note, adminId, adminName, adminRole, id]
+        );
+
+        // Catat jejak audit status booking
+        await logAudit(
+            adminId,
+            adminName,
+            adminRole,
+            "UPDATE_BOOKING_STATUS",
+            "booking",
+            id,
+            `Mengubah status booking #${currentBooking.kode_booking} menjadi ${status}${note ? ' (Catatan: ' + note + ')' : ''}`
         );
 
         // Jika selesai, jika ada payment manual, update status settlement
@@ -945,6 +996,10 @@ const getServiceHistory = async (req, res) => {
                 b.total_harga,
                 b.status,
                 b.catatan_admin,
+                b.processed_by,
+                b.processed_by_name,
+                b.processed_by_role,
+                b.processed_at,
                 b.created_at,
                 u.nama AS nama_pelanggan,
                 u.email AS email_pelanggan,
@@ -1033,7 +1088,8 @@ const getPayments = async (req, res) => {
                 u.nama AS nama_pelanggan,
                 u.email AS email_pelanggan,
                 u.no_hp AS no_hp_pelanggan,
-                admin_u.nama AS verified_by_nama
+                admin_u.nama AS verified_by_nama,
+                admin_u.role AS verified_by_role
             FROM payments p
             LEFT JOIN booking b ON p.booking_id = b.id
             LEFT JOIN users u ON b.user_id = u.id
@@ -1111,6 +1167,8 @@ const verifyPayment = async (req, res) => {
         const newTxStatus = isApprove ? "settlement" : "deny";
         const catatanPenolakan = isApprove ? null : (catatan || "Bukti pembayaran ditolak oleh admin");
         const adminId = req.user?.id || null;
+        const adminName = req.user?.nama || "Admin AutoCare";
+        const adminRole = req.user?.role || "admin";
 
         await db.query(
             `UPDATE payments
@@ -1119,18 +1177,30 @@ const verifyPayment = async (req, res) => {
                  catatan = COALESCE(?, catatan),
                  catatan_penolakan = ?,
                  verified_by = ?,
+                 verified_by_role = ?,
                  verified_at = NOW(),
                  settlement_time = ${isApprove ? "NOW()" : "NULL"},
                  updated_at = NOW()
              WHERE id = ?`,
-            [status_verifikasi, newTxStatus, catatan || null, catatanPenolakan, adminId, id]
+            [status_verifikasi, newTxStatus, catatan || null, catatanPenolakan, adminId, adminRole, id]
+        );
+
+        // Catat jejak audit verifikasi pembayaran
+        await logAudit(
+            adminId,
+            adminName,
+            adminRole,
+            "VERIFY_PAYMENT",
+            "payment",
+            id,
+            `Memverifikasi pembayaran Order ID #${payment.order_id || id} (${status_verifikasi})`
         );
 
         // Jika diverifikasi, konfirmasi booking secara otomatis jika statusnya 'menunggu'
         if (isApprove && payment.booking_id) {
             await db.query(
-                "UPDATE booking SET status = 'dikonfirmasi' WHERE id = ? AND status = 'menunggu'",
-                [payment.booking_id]
+                "UPDATE booking SET status = 'dikonfirmasi', processed_by = ?, processed_by_name = ?, processed_by_role = ?, processed_at = NOW() WHERE id = ? AND status = 'menunggu'",
+                [adminId, adminName, adminRole, payment.booking_id]
             );
         }
 
@@ -1454,6 +1524,354 @@ const updateSettings = async (req, res) => {
     }
 };
 
+// ==========================================
+// 10. SUPER ADMIN - ADMIN MANAGEMENT & AUDIT LOGS
+// ==========================================
+
+/**
+ * GET /api/admin/admins
+ * List all admin & super_admin accounts
+ */
+const getAdmins = async (req, res) => {
+    try {
+        const [admins] = await db.query(
+            `SELECT id, nama, email, no_hp, role, status, is_active, cabang_bengkel, created_at, updated_at
+             FROM users
+             WHERE role IN ('admin', 'super_admin')
+             ORDER BY CASE WHEN role = 'super_admin' THEN 0 ELSE 1 END, id ASC`
+        );
+        return res.json({
+            success: true,
+            data: admins,
+        });
+    } catch (err) {
+        console.error("getAdmins error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal mengambil daftar akun admin",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * POST /api/admin/admins
+ * Create new admin / super_admin account
+ */
+const createAdmin = async (req, res) => {
+    try {
+        const { nama, email, password, role, cabang_bengkel } = req.body;
+        if (!nama || !email || !password) {
+            return res.status(400).json({
+                success: false,
+                message: "Nama lengkap, email, dan password wajib diisi",
+            });
+        }
+        const emailClean = email.trim().toLowerCase();
+        const [existing] = await db.query("SELECT id FROM users WHERE LOWER(email) = ?", [emailClean]);
+        if (existing.length > 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Email sudah digunakan oleh akun lain",
+            });
+        }
+        const targetRole = role === "super_admin" ? "super_admin" : "admin";
+        const hashedPassword = await bcrypt.hash(password.trim(), 10);
+        const branch = (cabang_bengkel || "AutoCare Cikarang").trim();
+
+        const [result] = await db.query(
+            `INSERT INTO users (nama, nama_lengkap, email, password, role, status, is_active, cabang_bengkel, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 'aktif', 1, ?, NOW(), NOW())`,
+            [nama.trim(), nama.trim(), emailClean, hashedPassword, targetRole, branch]
+        );
+
+        await logAudit(
+            req.user.id,
+            req.user.nama,
+            req.user.role,
+            "CREATE_ADMIN",
+            "admin",
+            result.insertId,
+            `Membuat akun admin baru: ${nama.trim()} (${targetRole})`
+        );
+
+        return res.status(201).json({
+            success: true,
+            message: `Akun admin ${nama.trim()} (${targetRole === "super_admin" ? "Super Admin" : "Admin"}) berhasil dibuat`,
+            data: {
+                id: result.insertId,
+                nama: nama.trim(),
+                email: emailClean,
+                role: targetRole,
+                cabang_bengkel: branch,
+                status: "aktif",
+                is_active: 1,
+            },
+        });
+    } catch (err) {
+        console.error("createAdmin error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal membuat akun admin baru",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * PUT /api/admin/admins/:id
+ * Update admin data, role, or password
+ */
+const updateAdmin = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { nama, email, role, cabang_bengkel, password, status, is_active } = req.body;
+
+        const [existing] = await db.query("SELECT * FROM users WHERE id = ?", [id]);
+        if (existing.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Akun admin tidak ditemukan",
+            });
+        }
+
+        const targetAdmin = existing[0];
+
+        // CEGAH Super Admin menonaktifkan akun sendiri atau mengubah role sendiri menjadi admin biasa
+        if (Number(id) === Number(req.user.id)) {
+            if (role && role !== "super_admin") {
+                return res.status(400).json({
+                    success: false,
+                    message: "Anda tidak dapat menurunkan peran (role) akun Anda sendiri dari Super Admin",
+                });
+            }
+            if (status === "nonaktif" || is_active === 0 || is_active === false) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Anda tidak dapat menonaktifkan akun Super Admin Anda sendiri",
+                });
+            }
+        }
+
+        const updates = [];
+        const params = [];
+
+        if (nama !== undefined && nama.trim()) {
+            updates.push("nama = ?", "nama_lengkap = ?");
+            params.push(nama.trim(), nama.trim());
+        }
+        if (email !== undefined && email.trim()) {
+            const emailClean = email.trim().toLowerCase();
+            const [duplicate] = await db.query(
+                "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+                [emailClean, id]
+            );
+            if (duplicate.length > 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Email sudah digunakan oleh akun lain",
+                });
+            }
+            updates.push("email = ?");
+            params.push(emailClean);
+        }
+        if (role !== undefined) {
+            const targetRole = role === "super_admin" ? "super_admin" : "admin";
+            updates.push("role = ?");
+            params.push(targetRole);
+        }
+        if (cabang_bengkel !== undefined) {
+            updates.push("cabang_bengkel = ?");
+            params.push(cabang_bengkel.trim());
+        }
+        if (status !== undefined) {
+            updates.push("status = ?");
+            params.push(status);
+        }
+        if (is_active !== undefined) {
+            updates.push("is_active = ?");
+            params.push(is_active ? 1 : 0);
+        }
+        if (password && password.trim()) {
+            const hashedPassword = await bcrypt.hash(password.trim(), 10);
+            updates.push("password = ?");
+            params.push(hashedPassword);
+        }
+
+        if (updates.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Tidak ada data yang diperbarui",
+            });
+        }
+
+        updates.push("updated_at = NOW()");
+        params.push(id);
+        await db.query(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`, params);
+
+        await logAudit(
+            req.user.id,
+            req.user.nama,
+            req.user.role,
+            "UPDATE_ADMIN",
+            "admin",
+            id,
+            `Memperbarui profil akun admin: ${targetAdmin.nama}`
+        );
+
+        return res.json({
+            success: true,
+            message: "Data admin berhasil diperbarui",
+        });
+    } catch (err) {
+        console.error("updateAdmin error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal memperbarui data admin",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * PATCH /api/admin/admins/:id/status
+ * Toggle active / nonactive status
+ */
+const toggleAdminStatus = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (Number(id) === Number(req.user.id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Anda tidak dapat menonaktifkan akun Anda sendiri",
+            });
+        }
+
+        const [existing] = await db.query(
+            "SELECT id, nama, role, status, is_active FROM users WHERE id = ?",
+            [id]
+        );
+        if (existing.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Akun admin tidak ditemukan",
+            });
+        }
+
+        const current = existing[0];
+        const newStatus = current.status === "aktif" ? "nonaktif" : "aktif";
+        const newIsActive = newStatus === "aktif" ? 1 : 0;
+
+        await db.query(
+            "UPDATE users SET status = ?, is_active = ?, updated_at = NOW() WHERE id = ?",
+            [newStatus, newIsActive, id]
+        );
+
+        await logAudit(
+            req.user.id,
+            req.user.nama,
+            req.user.role,
+            "TOGGLE_ADMIN_STATUS",
+            "admin",
+            id,
+            `Mengubah status admin ${current.nama} menjadi ${newStatus}`
+        );
+
+        return res.json({
+            success: true,
+            message: `Status akun admin ${current.nama} berhasil diubah menjadi ${newStatus}`,
+            status: newStatus,
+            is_active: newIsActive,
+        });
+    } catch (err) {
+        console.error("toggleAdminStatus error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal mengubah status admin",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * DELETE /api/admin/admins/:id
+ * Deactivate / delete admin
+ */
+const deleteAdmin = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (Number(id) === Number(req.user.id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Anda tidak dapat menghapus akun Anda sendiri",
+            });
+        }
+
+        const [existing] = await db.query("SELECT id, nama, role FROM users WHERE id = ?", [id]);
+        if (existing.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Akun admin tidak ditemukan",
+            });
+        }
+
+        await db.query(
+            "UPDATE users SET status = 'nonaktif', is_active = 0, updated_at = NOW() WHERE id = ?",
+            [id]
+        );
+
+        await logAudit(
+            req.user.id,
+            req.user.nama,
+            req.user.role,
+            "DELETE_ADMIN",
+            "admin",
+            id,
+            `Menonaktifkan / menghapus akun admin: ${existing[0].nama}`
+        );
+
+        return res.json({
+            success: true,
+            message: `Akun admin ${existing[0].nama} berhasil dinonaktifkan`,
+        });
+    } catch (err) {
+        console.error("deleteAdmin error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal menghapus admin",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * GET /api/admin/audit-logs
+ * Fetch recent audit trail logs
+ */
+const getAuditLogs = async (req, res) => {
+    try {
+        const limit = Math.min(Number(req.query.limit) || 50, 200);
+        const [logs] = await db.query(
+            `SELECT id, admin_id, admin_name, admin_role, action, target_type, target_id, details, created_at
+             FROM admin_audit_logs
+             ORDER BY id DESC
+             LIMIT ?`,
+            [limit]
+        );
+        return res.json({
+            success: true,
+            data: logs,
+        });
+    } catch (err) {
+        console.error("getAuditLogs error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal mengambil jejak audit",
+            error: err.message,
+        });
+    }
+};
+
 module.exports = {
     login,
     getMe,
@@ -1479,4 +1897,10 @@ module.exports = {
     getReports,
     getSettings,
     updateSettings,
+    getAdmins,
+    createAdmin,
+    updateAdmin,
+    toggleAdminStatus,
+    deleteAdmin,
+    getAuditLogs,
 };

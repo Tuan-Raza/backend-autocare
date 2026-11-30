@@ -1,6 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { verifyToken, requireAdmin } = require("../middleware/authMiddleware");
+const { verifyToken, requireAdmin, requireSuperAdmin } = require("../middleware/authMiddleware");
 const adminController = require("../controllers/adminController");
 
 // ==========================================
@@ -9,7 +9,7 @@ const adminController = require("../controllers/adminController");
 router.post("/login", adminController.login);
 
 // ==========================================
-// PROTECTED ADMIN ROUTES (Token + Role: admin)
+// PROTECTED OPERATIONAL ROUTES (Admin & Super Admin)
 // ==========================================
 router.use(verifyToken, requireAdmin);
 
@@ -19,7 +19,7 @@ router.get("/me", adminController.getMe);
 // Dashboard
 router.get("/dashboard", adminController.getDashboard);
 
-// Users
+// Users (Pelanggan)
 router.get("/users", adminController.getUsers);
 router.post("/users", adminController.createUser);
 router.get("/users/:id", adminController.getUserDetail);
@@ -52,8 +52,22 @@ router.delete("/services/:id", adminController.deleteService);
 // Reports
 router.get("/reports", adminController.getReports);
 
+// ==========================================
+// PROTECTED SUPER ADMIN ROUTES (Khusus Super Admin)
+// ==========================================
+
 // Settings
-router.get("/settings", adminController.getSettings);
-router.put("/settings", adminController.updateSettings);
+router.get("/settings", requireSuperAdmin, adminController.getSettings);
+router.put("/settings", requireSuperAdmin, adminController.updateSettings);
+
+// Admin Account Management (Multi-Admin)
+router.get("/admins", requireSuperAdmin, adminController.getAdmins);
+router.post("/admins", requireSuperAdmin, adminController.createAdmin);
+router.put("/admins/:id", requireSuperAdmin, adminController.updateAdmin);
+router.patch("/admins/:id/status", requireSuperAdmin, adminController.toggleAdminStatus);
+router.delete("/admins/:id", requireSuperAdmin, adminController.deleteAdmin);
+
+// Audit Trail Logs
+router.get("/audit-logs", requireSuperAdmin, adminController.getAuditLogs);
 
 module.exports = router;

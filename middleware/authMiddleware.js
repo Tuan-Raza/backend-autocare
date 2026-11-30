@@ -37,7 +37,7 @@ const verifyToken = async (req, res, next) => {
 };
 
 /**
- * Middleware to ensure authenticated user has 'admin' role
+ * Middleware to ensure authenticated user has 'admin' or 'super_admin' role
  */
 const requireAdmin = async (req, res, next) => {
     try {
@@ -48,29 +48,30 @@ const requireAdmin = async (req, res, next) => {
             });
         }
 
-        // Selalu verifikasi langsung ke database untuk memastikan akun aktif dan berstatus admin
+        // Selalu verifikasi langsung ke database untuk memastikan akun aktif dan berstatus admin / super_admin
         const [rows] = await db.query(
-            "SELECT id, nama, email, role, status FROM users WHERE id = ? LIMIT 1",
+            "SELECT id, nama, email, role, status, is_active, cabang_bengkel FROM users WHERE id = ? LIMIT 1",
             [req.user.id]
         );
 
-        if (rows.length === 0 || rows[0].role !== "admin") {
+        if (rows.length === 0 || (rows[0].role !== "admin" && rows[0].role !== "super_admin")) {
             return res.status(403).json({
                 success: false,
                 message: "Akses terlarang. Hanya administrator yang dapat mengakses resource ini.",
             });
         }
 
-        if (rows[0].status === "nonaktif") {
+        if (rows[0].status === "nonaktif" || rows[0].is_active === 0) {
             return res.status(403).json({
                 success: false,
                 message: "Akses ditolak. Akun administrator telah dinonaktifkan.",
             });
         }
 
-        req.user.role = "admin";
+        req.user.role = rows[0].role; // 'admin' atau 'super_admin'
         req.user.nama = rows[0].nama;
         req.user.email = rows[0].email;
+        req.user.cabang_bengkel = rows[0].cabang_bengkel || "AutoCare Cikarang";
         await next();
     } catch (err) {
         console.error("requireAdmin error:", err.message);
@@ -81,8 +82,54 @@ const requireAdmin = async (req, res, next) => {
     }
 };
 
+/**
+ * Middleware to ensure authenticated user has 'super_admin' role
+ */
+const requireSuperAdmin = async (req, res, next) => {
+    try {
+        if (!req.user || !req.user.id) {
+            return res.status(401).json({
+                success: false,
+                message: "Akses ditolak. Token autentikasi tidak valid.",
+            });
+        }
+
+        const [rows] = await db.query(
+            "SELECT id, nama, email, role, status, is_active, cabang_bengkel FROM users WHERE id = ? LIMIT 1",
+            [req.user.id]
+        );
+
+        if (rows.length === 0 || rows[0].role !== "super_admin") {
+            return res.status(403).json({
+                success: false,
+                message: "Akses ditolak. Fitur ini hanya dapat diakses oleh Super Admin.",
+            });
+        }
+
+        if (rows[0].status === "nonaktif" || rows[0].is_active === 0) {
+            return res.status(403).json({
+                success: false,
+                message: "Akses ditolak. Akun Super Admin telah dinonaktifkan.",
+            });
+        }
+
+        req.user.role = "super_admin";
+        req.user.nama = rows[0].nama;
+        req.user.email = rows[0].email;
+        req.user.cabang_bengkel = rows[0].cabang_bengkel || "AutoCare Cikarang";
+        await next();
+    } catch (err) {
+        console.error("requireSuperAdmin error:", err.message);
+        return res.status(500).json({
+            success: false,
+            message: "Terjadi kesalahan verifikasi hak akses Super Admin.",
+        });
+    }
+};
+
 module.exports = {
     verifyToken,
     requireAdmin,
+    requireSuperAdmin,
     JWT_SECRET,
 };
