@@ -428,7 +428,8 @@ const login = async (req, res) => {
         }
 
         // Tentukan role dari database secara pasti (default 'user' jika null)
-        const verifiedRole = (user.role === "admin" || user.role === "super_admin") ? user.role : "user";
+        const rawRole = String(user.role || "").trim().toLowerCase();
+        const verifiedRole = (rawRole === "admin" || rawRole === "super_admin") ? rawRole : "user";
 
         // Generate JWT token yang memuat identitas dan role yang terverifikasi
         const token = jwt.sign(
@@ -461,6 +462,62 @@ const login = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Terjadi kesalahan server",
+        });
+    }
+};
+
+// ===============================
+// GET CURRENT AUTHENTICATED USER (/api/auth/me)
+// ===============================
+const getMe = async (req, res) => {
+    try {
+        if (!req.user || !req.user.id) {
+            return res.status(401).json({
+                success: false,
+                message: "Akses ditolak. Token tidak valid.",
+            });
+        }
+
+        const [users] = await db.query(
+            "SELECT id, nama, email, no_hp, foto, role, status FROM users WHERE id = ? LIMIT 1",
+            [req.user.id]
+        );
+
+        if (users.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Pengguna tidak ditemukan",
+            });
+        }
+
+        const user = users[0];
+        if (user.status === "nonaktif") {
+            return res.status(403).json({
+                success: false,
+                message: "Akun Anda telah dinonaktifkan.",
+            });
+        }
+
+        const rawRole = String(user.role || "").trim().toLowerCase();
+        const verifiedRole = (rawRole === "admin" || rawRole === "super_admin") ? rawRole : "user";
+
+        return res.json({
+            success: true,
+            user: {
+                id: user.id,
+                nama: user.nama,
+                email: user.email,
+                noHp: user.no_hp,
+                foto: user.foto,
+                role: verifiedRole,
+                status: user.status || "aktif",
+            },
+        });
+    } catch (error) {
+        console.error("GetMe Error:", error.message);
+        return res.status(500).json({
+            success: false,
+            message: "Terjadi kesalahan server saat memverifikasi sesi",
         });
     }
 };
@@ -813,6 +870,7 @@ module.exports = {
     verifyEmail,
     resendVerification,
     login,
+    getMe,
     forgotPassword,
     verifyResetOTP,
     resetPassword,

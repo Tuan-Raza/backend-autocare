@@ -992,7 +992,7 @@ const deleteBooking = async (req, res) => {
  */
 const getServiceHistory = async (req, res) => {
     try {
-        const { startDate, endDate, q } = req.query;
+        const { startDate, endDate, q, date } = req.query;
 
         let query = `
             SELECT
@@ -1027,14 +1027,19 @@ const getServiceHistory = async (req, res) => {
         `;
         const params = [];
 
-        if (startDate) {
-            query += ` AND b.tanggal_booking >= ?`;
-            params.push(startDate);
-        }
+        if (date && date.trim()) {
+            query += ` AND DATE(b.tanggal_booking) = ?`;
+            params.push(date.trim());
+        } else {
+            if (startDate) {
+                query += ` AND DATE(b.tanggal_booking) >= ?`;
+                params.push(startDate);
+            }
 
-        if (endDate) {
-            query += ` AND b.tanggal_booking <= ?`;
-            params.push(endDate);
+            if (endDate) {
+                query += ` AND DATE(b.tanggal_booking) <= ?`;
+                params.push(endDate);
+            }
         }
 
         if (q && q.trim()) {
@@ -1568,7 +1573,7 @@ const getAdmins = async (req, res) => {
  */
 const createAdmin = async (req, res) => {
     try {
-        const { nama, email, password, role, cabang_bengkel } = req.body;
+        const { nama, email, password, no_hp, role, cabang_bengkel, status } = req.body;
         if (!nama || !email || !password) {
             return res.status(400).json({
                 success: false,
@@ -1586,11 +1591,14 @@ const createAdmin = async (req, res) => {
         const targetRole = role === "super_admin" ? "super_admin" : "admin";
         const hashedPassword = await bcrypt.hash(password.trim(), 10);
         const branch = (cabang_bengkel || "AutoCare Cikarang").trim();
+        const cleanPhone = (no_hp || "").trim();
+        const initialStatus = status === "nonaktif" ? "nonaktif" : "aktif";
+        const initialIsActive = initialStatus === "aktif" ? 1 : 0;
 
         const [result] = await db.query(
-            `INSERT INTO users (nama, nama_lengkap, email, password, role, status, is_active, cabang_bengkel, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, 'aktif', 1, ?, NOW(), NOW())`,
-            [nama.trim(), nama.trim(), emailClean, hashedPassword, targetRole, branch]
+            `INSERT INTO users (nama, nama_lengkap, email, no_hp, kontak, password, role, status, is_active, cabang_bengkel, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+            [nama.trim(), nama.trim(), emailClean, cleanPhone, cleanPhone, hashedPassword, targetRole, initialStatus, initialIsActive, branch]
         );
 
         await logAudit(
@@ -1610,10 +1618,11 @@ const createAdmin = async (req, res) => {
                 id: result.insertId,
                 nama: nama.trim(),
                 email: emailClean,
+                no_hp: cleanPhone,
                 role: targetRole,
                 cabang_bengkel: branch,
-                status: "aktif",
-                is_active: 1,
+                status: initialStatus,
+                is_active: initialIsActive,
             },
         });
     } catch (err) {
@@ -1633,7 +1642,7 @@ const createAdmin = async (req, res) => {
 const updateAdmin = async (req, res) => {
     try {
         const { id } = req.params;
-        const { nama, email, role, cabang_bengkel, password, status, is_active } = req.body;
+        const { nama, email, no_hp, role, cabang_bengkel, password, status, is_active } = req.body;
 
         const [existing] = await db.query("SELECT * FROM users WHERE id = ?", [id]);
         if (existing.length === 0) {
@@ -1667,6 +1676,11 @@ const updateAdmin = async (req, res) => {
         if (nama !== undefined && nama.trim()) {
             updates.push("nama = ?", "nama_lengkap = ?");
             params.push(nama.trim(), nama.trim());
+        }
+        if (no_hp !== undefined) {
+            const cleanPhone = (no_hp || "").trim();
+            updates.push("no_hp = ?", "kontak = ?");
+            params.push(cleanPhone, cleanPhone);
         }
         if (email !== undefined && email.trim()) {
             const emailClean = email.trim().toLowerCase();
@@ -1811,11 +1825,14 @@ const deleteAdmin = async (req, res) => {
         if (Number(id) === Number(req.user.id)) {
             return res.status(400).json({
                 success: false,
-                message: "Anda tidak dapat menghapus akun Anda sendiri",
+                message: "Anda tidak dapat menghapus akun Super Admin Anda sendiri",
             });
         }
 
-        const [existing] = await db.query("SELECT id, nama, role FROM users WHERE id = ?", [id]);
+        const [existing] = await db.query(
+            "SELECT id, nama, email, role FROM users WHERE id = ? AND role IN ('admin', 'super_admin')",
+            [id]
+        );
         if (existing.length === 0) {
             return res.status(404).json({
                 success: false,
@@ -1823,10 +1840,8 @@ const deleteAdmin = async (req, res) => {
             });
         }
 
-        await db.query(
-            "UPDATE users SET status = 'nonaktif', is_active = 0, updated_at = NOW() WHERE id = ?",
-            [id]
-        );
+        // Hapus akun admin dari database secara permanen
+        await db.query("DELETE FROM users WHERE id = ? AND role IN ('admin', 'super_admin')", [id]);
 
         await logAudit(
             req.user.id,
@@ -1835,12 +1850,12 @@ const deleteAdmin = async (req, res) => {
             "DELETE_ADMIN",
             "admin",
             id,
-            `Menonaktifkan / menghapus akun admin: ${existing[0].nama}`
+            `Menghapus akun admin secara permanen: ${existing[0].nama} (${existing[0].email})`
         );
 
         return res.json({
             success: true,
-            message: `Akun admin ${existing[0].nama} berhasil dinonaktifkan`,
+            message: `Akun admin ${existing[0].nama} berhasil dihapus secara permanen`,
         });
     } catch (err) {
         console.error("deleteAdmin error:", err);

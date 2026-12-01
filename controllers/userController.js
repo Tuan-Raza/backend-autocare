@@ -18,7 +18,7 @@ const getUserProfile = async (req, res) => {
         }
 
         const [users] = await db.query(
-            "SELECT id, nama, email, no_hp, foto, created_at FROM users WHERE id = ?",
+            "SELECT id, nama, email, no_hp, foto, role, status, created_at FROM users WHERE id = ?",
             [id]
         );
 
@@ -30,6 +30,8 @@ const getUserProfile = async (req, res) => {
         }
 
         const user = users[0];
+        const rawRole = String(user.role || "").trim().toLowerCase();
+        const verifiedRole = (rawRole === "admin" || rawRole === "super_admin") ? rawRole : "user";
 
         res.json({
             success: true,
@@ -39,6 +41,8 @@ const getUserProfile = async (req, res) => {
                 email: user.email,
                 noHp: user.no_hp,
                 foto: user.foto,
+                role: verifiedRole,
+                status: user.status || "aktif",
                 createdAt: user.created_at,
             },
         });
