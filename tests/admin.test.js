@@ -1,4 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+const notificationService = require("../utils/notificationService");
+notificationService.notifyBookingStatusChanged = vi.fn().mockResolvedValue(true);
+
 const { db } = require("../config/database");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
