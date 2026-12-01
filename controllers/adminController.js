@@ -338,9 +338,9 @@ const updateOwnProfile = async (req, res) => {
  */
 const getDashboard = async (req, res) => {
     try {
-        // Total Pelanggan (role = user)
+        // Total Pelanggan (eksklusif non-admin)
         const [userCount] = await db.query(
-            "SELECT COUNT(*) AS total FROM users WHERE role = 'user' OR role IS NULL"
+            "SELECT COUNT(*) AS total FROM users WHERE COALESCE(LOWER(role), 'user') NOT IN ('admin', 'super_admin')"
         );
 
         // Total Kendaraan
