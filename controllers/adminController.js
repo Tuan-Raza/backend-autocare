@@ -131,7 +131,8 @@ const login = async (req, res) => {
 const getMe = async (req, res) => {
     try {
         const [users] = await db.query(
-            "SELECT id, nama, email, no_hp, role, status, is_active, cabang_bengkel, created_at FROM users WHERE id = ?",
+            `SELECT id, nama, nama_lengkap, email, no_hp, kontak, role, status, is_active, cabang_bengkel, created_at, updated_at
+             FROM users WHERE id = ?`,
             [req.user.id]
         );
 
@@ -151,6 +152,177 @@ const getMe = async (req, res) => {
         return res.status(500).json({
             success: false,
             message: "Gagal memuat profil admin",
+            error: err.message,
+        });
+    }
+};
+
+/**
+ * PUT /api/admin/profile
+ * Allows currently logged-in Admin / Super Admin to update their own profile & password
+ */
+const updateOwnProfile = async (req, res) => {
+    try {
+        const adminId = req.user.id;
+        const { nama, email, no_hp, cabang_bengkel, current_password, new_password } = req.body;
+
+        const [rows] = await db.query("SELECT * FROM users WHERE id = ?", [adminId]);
+        if (rows.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Akun admin tidak ditemukan",
+            });
+        }
+
+        const currentUser = rows[0];
+        const updates = [];
+        const params = [];
+        const auditChanges = [];
+
+        if (nama !== undefined) {
+            const cleanNama = String(nama).trim();
+            if (cleanNama.length < 2) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Nama lengkap minimal 2 karakter",
+                });
+            }
+            updates.push("nama = ?", "nama_lengkap = ?");
+            params.push(cleanNama, cleanNama);
+            if (cleanNama !== currentUser.nama) auditChanges.push("nama");
+        }
+
+        if (email !== undefined) {
+            const emailClean = String(email).trim().toLowerCase();
+            const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+            if (!emailRegex.test(emailClean)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Format email tidak valid",
+                });
+            }
+            const [duplicate] = await db.query(
+                "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+                [emailClean, adminId]
+            );
+            if (duplicate.length > 0) {
+                return res.status(409).json({
+                    success: false,
+                    message: "Email sudah digunakan oleh akun lain",
+                });
+            }
+            updates.push("email = ?");
+            params.push(emailClean);
+            if (emailClean !== currentUser.email) auditChanges.push("email");
+        }
+
+        if (no_hp !== undefined) {
+            const cleanPhone = String(no_hp || "").trim();
+            if (cleanPhone) {
+                const digitsOnly = cleanPhone.replace(/[\s\-+()]/g, "");
+                if (!/^\d{8,15}$/.test(digitsOnly)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Nomor handphone/WhatsApp harus berisi 8-15 digit angka",
+                    });
+                }
+            }
+            updates.push("no_hp = ?", "kontak = ?");
+            params.push(cleanPhone, cleanPhone);
+            if (cleanPhone !== (currentUser.no_hp || "")) auditChanges.push("no_hp");
+        }
+
+        if (cabang_bengkel !== undefined) {
+            const cleanBranch = String(cabang_bengkel || "").trim();
+            if (cleanBranch) {
+                updates.push("cabang_bengkel = ?");
+                params.push(cleanBranch);
+                if (cleanBranch !== (currentUser.cabang_bengkel || "")) auditChanges.push("cabang_bengkel");
+            }
+        }
+
+        // Password change flow (requires current_password verification)
+        if (new_password !== undefined && String(new_password).trim() !== "") {
+            const newPassStr = String(new_password).trim();
+            if (!current_password || !String(current_password).trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password saat ini wajib diisi untuk mengubah password",
+                });
+            }
+            if (newPassStr.length < 6) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password baru minimal 6 karakter",
+                });
+            }
+            const isMatch = await bcrypt.compare(String(current_password), currentUser.password);
+            if (!isMatch) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Password saat ini tidak sesuai",
+                });
+            }
+            const hashedNew = await bcrypt.hash(newPassStr, 10);
+            updates.push("password = ?");
+            params.push(hashedNew);
+            auditChanges.push("password");
+        }
+
+        if (updates.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Tidak ada data yang diperbarui",
+            });
+        }
+
+        updates.push("updated_at = NOW()");
+        params.push(adminId);
+        await db.query(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`, params);
+
+        const [updatedRows] = await db.query(
+            `SELECT id, nama, nama_lengkap, email, no_hp, kontak, role, status, is_active, cabang_bengkel, created_at, updated_at
+             FROM users WHERE id = ?`,
+            [adminId]
+        );
+        const updatedAdmin = updatedRows[0];
+
+        // Refresh JWT token so header/audit stays in sync with updated nama/email/branch
+        const freshToken = jwt.sign(
+            {
+                id: updatedAdmin.id,
+                email: updatedAdmin.email,
+                nama: updatedAdmin.nama,
+                role: updatedAdmin.role,
+                cabang_bengkel: updatedAdmin.cabang_bengkel || "AutoCare Cikarang",
+            },
+            JWT_SECRET,
+            { expiresIn: "7d" }
+        );
+
+        await logAudit(
+            updatedAdmin.id,
+            updatedAdmin.nama,
+            updatedAdmin.role,
+            auditChanges.includes("password") ? "CHANGE_OWN_PASSWORD" : "UPDATE_OWN_PROFILE",
+            "admin",
+            updatedAdmin.id,
+            `Admin memperbarui profil sendiri (${auditChanges.join(", ") || "profil"})`
+        );
+
+        return res.json({
+            success: true,
+            message: auditChanges.includes("password") && auditChanges.length === 1
+                ? "Password berhasil diperbarui"
+                : "Profil admin berhasil diperbarui",
+            token: freshToken,
+            admin: updatedAdmin,
+        });
+    } catch (err) {
+        console.error("updateOwnProfile error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal memperbarui profil admin",
             error: err.message,
         });
     }
@@ -298,7 +470,9 @@ const getDashboard = async (req, res) => {
  */
 const createUser = async (req, res) => {
     try {
-        const { nama, email, password, no_hp, role = "user", status = "aktif" } = req.body;
+        const { nama, email, password, no_hp, status = "aktif" } = req.body;
+        // Endpoint Data Pelanggan selalu membuat akun dengan role 'user' (Pelanggan)
+        const targetRole = "user";
 
         if (!nama || !nama.trim()) {
             return res.status(400).json({ success: false, message: "Nama lengkap wajib diisi" });
@@ -311,6 +485,9 @@ const createUser = async (req, res) => {
         }
 
         const emailClean = email.trim().toLowerCase();
+        const cleanPhone = no_hp ? no_hp.trim() : null;
+        const cleanStatus = status === "nonaktif" ? "nonaktif" : "aktif";
+        const isActiveVal = cleanStatus === "aktif" ? 1 : 0;
 
         // Check if email already registered
         const [existing] = await db.query("SELECT id FROM users WHERE LOWER(email) = ?", [emailClean]);
@@ -320,9 +497,9 @@ const createUser = async (req, res) => {
 
         const hashedPassword = await bcrypt.hash(password, 10);
         const [result] = await db.query(
-            `INSERT INTO users (nama, email, password, no_hp, role, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())`,
-            [nama.trim(), emailClean, hashedPassword, no_hp ? no_hp.trim() : null, role, status]
+            `INSERT INTO users (nama, nama_lengkap, email, password, no_hp, kontak, role, status, is_active, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+            [nama.trim(), nama.trim(), emailClean, hashedPassword, cleanPhone, cleanPhone, targetRole, cleanStatus, isActiveVal]
         );
 
         return res.status(201).json({
@@ -332,9 +509,9 @@ const createUser = async (req, res) => {
                 id: result.insertId,
                 nama: nama.trim(),
                 email: emailClean,
-                no_hp: no_hp ? no_hp.trim() : null,
-                role,
-                status,
+                no_hp: cleanPhone,
+                role: targetRole,
+                status: cleanStatus,
             },
         });
     } catch (err) {
@@ -349,11 +526,12 @@ const createUser = async (req, res) => {
 
 /**
  * GET /api/admin/users
- * Query params: q (search string), role, status, page, limit
+ * Strictly returns customer accounts (excludes admin & super_admin)
+ * Query params: q (search string), status, page, limit
  */
 const getUsers = async (req, res) => {
     try {
-        const { q, role, status, page = 1, limit = 50 } = req.query;
+        const { q, status, page = 1, limit = 50 } = req.query;
         const offset = (Number(page) - 1) * Number(limit);
 
         let query = `
@@ -371,7 +549,7 @@ const getUsers = async (req, res) => {
                 (SELECT COUNT(*) FROM kendaraan k WHERE k.user_id = u.id) AS total_kendaraan,
                 (SELECT COUNT(*) FROM booking b WHERE b.user_id = u.id) AS total_booking
             FROM users u
-            WHERE 1=1
+            WHERE COALESCE(LOWER(u.role), 'user') NOT IN ('admin', 'super_admin')
         `;
         const params = [];
 
@@ -379,11 +557,6 @@ const getUsers = async (req, res) => {
             query += ` AND (u.nama LIKE ? OR u.email LIKE ? OR u.no_hp LIKE ?)`;
             const searchPattern = `%${q.trim()}%`;
             params.push(searchPattern, searchPattern, searchPattern);
-        }
-
-        if (role) {
-            query += ` AND u.role = ?`;
-            params.push(role);
         }
 
         if (status) {
@@ -396,17 +569,17 @@ const getUsers = async (req, res) => {
 
         const [users] = await db.query(query, params);
 
-        // Get total count for pagination
-        let countQuery = `SELECT COUNT(*) AS total FROM users u WHERE 1=1`;
+        // Get total count for pagination (excluding admin & super_admin)
+        let countQuery = `
+            SELECT COUNT(*) AS total
+            FROM users u
+            WHERE COALESCE(LOWER(u.role), 'user') NOT IN ('admin', 'super_admin')
+        `;
         const countParams = [];
         if (q && q.trim()) {
             countQuery += ` AND (u.nama LIKE ? OR u.email LIKE ? OR u.no_hp LIKE ?)`;
             const searchPattern = `%${q.trim()}%`;
             countParams.push(searchPattern, searchPattern, searchPattern);
-        }
-        if (role) {
-            countQuery += ` AND u.role = ?`;
-            countParams.push(role);
         }
         if (status) {
             countQuery += ` AND u.status = ?`;
@@ -498,13 +671,16 @@ const getUserDetail = async (req, res) => {
 const updateUser = async (req, res) => {
     try {
         const { id } = req.params;
-        const { nama, email, no_hp, role, status } = req.body;
+        const { nama, email, no_hp, status } = req.body;
 
-        const [existing] = await db.query("SELECT * FROM users WHERE id = ?", [id]);
+        const [existing] = await db.query(
+            "SELECT * FROM users WHERE id = ? AND COALESCE(LOWER(role), 'user') NOT IN ('admin', 'super_admin')",
+            [id]
+        );
         if (existing.length === 0) {
             return res.status(404).json({
                 success: false,
-                message: "Pengguna tidak ditemukan",
+                message: "Pelanggan tidak ditemukan",
             });
         }
 
@@ -516,20 +692,28 @@ const updateUser = async (req, res) => {
             params.push(nama.trim(), nama.trim());
         }
         if (email !== undefined) {
+            const emailClean = email.trim().toLowerCase();
+            const [dup] = await db.query(
+                "SELECT id FROM users WHERE LOWER(email) = ? AND id != ?",
+                [emailClean, id]
+            );
+            if (dup.length > 0) {
+                return res.status(409).json({
+                    success: false,
+                    message: "Email sudah digunakan oleh akun lain",
+                });
+            }
             updates.push("email = ?");
-            params.push(email.trim().toLowerCase());
+            params.push(emailClean);
         }
         if (no_hp !== undefined) {
             updates.push("no_hp = ?", "kontak = ?");
             params.push(no_hp.trim(), no_hp.trim());
         }
-        if (role !== undefined) {
-            updates.push("role = ?");
-            params.push(role);
-        }
         if (status !== undefined) {
-            updates.push("status = ?");
-            params.push(status);
+            const cleanStatus = status === "nonaktif" ? "nonaktif" : "aktif";
+            updates.push("status = ?", "is_active = ?");
+            params.push(cleanStatus, cleanStatus === "aktif" ? 1 : 0);
         }
 
         if (updates.length === 0) {
@@ -539,6 +723,7 @@ const updateUser = async (req, res) => {
             });
         }
 
+        updates.push("updated_at = NOW()");
         params.push(id);
         await db.query(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`, params);
 
@@ -1066,6 +1251,120 @@ const getServiceHistory = async (req, res) => {
     }
 };
 
+/**
+ * GET /api/admin/invoice/:bookingId
+ * Returns complete invoice payload (workshop identity, booking, customer, vehicle, itemized services, payment)
+ */
+const getInvoiceDetail = async (req, res) => {
+    try {
+        const { bookingId } = req.params;
+
+        const [bookings] = await db.query(
+            `SELECT
+                b.id,
+                b.kode_booking,
+                b.tanggal_booking,
+                b.jam_booking,
+                b.keluhan,
+                b.total_harga,
+                b.status,
+                b.catatan_admin,
+                b.processed_by,
+                b.processed_by_name,
+                b.processed_by_role,
+                b.processed_at,
+                b.created_at,
+                u.nama AS nama_pelanggan,
+                u.email AS email_pelanggan,
+                u.no_hp AS no_hp_pelanggan,
+                k.merek,
+                k.model,
+                k.tahun,
+                k.nomor_polisi,
+                k.kilometer,
+                bgk.nama_bengkel,
+                bgk.alamat AS alamat_bengkel,
+                bgk.no_hp AS telepon_bengkel
+            FROM booking b
+            LEFT JOIN users u ON b.user_id = u.id
+            LEFT JOIN kendaraan k ON b.kendaraan_id = k.id
+            LEFT JOIN bengkel bgk ON b.bengkel_id = bgk.id
+            WHERE b.id = ?
+            LIMIT 1`,
+            [bookingId]
+        );
+
+        if (bookings.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: "Data booking/faktur tidak ditemukan",
+            });
+        }
+
+        const [items] = await db.query(
+            `SELECT
+                bd.id,
+                bd.layanan_id,
+                COALESCE(l.nama_layanan, 'Layanan Servis') AS nama_layanan,
+                l.deskripsi,
+                bd.harga,
+                COALESCE(bd.qty, 1) AS qty,
+                COALESCE(bd.subtotal, bd.harga * COALESCE(bd.qty, 1)) AS subtotal
+            FROM booking_detail bd
+            LEFT JOIN layanan l ON bd.layanan_id = l.id
+            WHERE bd.booking_id = ?
+            ORDER BY bd.id ASC`,
+            [bookingId]
+        );
+
+        const [payments] = await db.query(
+            `SELECT
+                p.id,
+                p.order_id,
+                p.gross_amount,
+                p.transaction_status,
+                p.payment_type,
+                p.metode_pembayaran,
+                p.status_verifikasi,
+                p.transaction_time,
+                p.settlement_time,
+                p.verified_at,
+                admin_u.nama AS verified_by_nama
+            FROM payments p
+            LEFT JOIN users admin_u ON p.verified_by = admin_u.id
+            WHERE p.booking_id = ?
+            ORDER BY p.id DESC
+            LIMIT 1`,
+            [bookingId]
+        );
+
+        const [settingsRows] = await db.query("SELECT * FROM admin_settings ORDER BY id ASC LIMIT 1");
+        const workshop = settingsRows.length > 0 ? settingsRows[0] : {
+            nama_autocare: "AutoCare Service Center",
+            alamat_autocare: "Jl. Raya Otomotif No. 123",
+            nama_admin: "Administrator AutoCare",
+            kontak_admin: "-",
+        };
+
+        return res.json({
+            success: true,
+            data: {
+                workshop,
+                booking: bookings[0],
+                items,
+                payment: payments[0] || null,
+            },
+        });
+    } catch (err) {
+        console.error("getInvoiceDetail error:", err);
+        return res.status(500).json({
+            success: false,
+            message: "Gagal memuat detail faktur servis",
+            error: err.message,
+        });
+    }
+};
+
 // ==========================================
 // 7. PAYMENTS MANAGEMENT
 // ==========================================
@@ -1574,13 +1873,36 @@ const getAdmins = async (req, res) => {
 const createAdmin = async (req, res) => {
     try {
         const { nama, email, password, no_hp, role, cabang_bengkel, status } = req.body;
-        if (!nama || !email || !password) {
+        if (!nama || !nama.trim() || !email || !email.trim() || !password || !password.trim()) {
             return res.status(400).json({
                 success: false,
                 message: "Nama lengkap, email, dan password wajib diisi",
             });
         }
         const emailClean = email.trim().toLowerCase();
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        if (!emailRegex.test(emailClean)) {
+            return res.status(400).json({
+                success: false,
+                message: "Format email tidak valid",
+            });
+        }
+        if (password.trim().length < 6) {
+            return res.status(400).json({
+                success: false,
+                message: "Password minimal 6 karakter",
+            });
+        }
+        const cleanPhone = (no_hp || "").trim();
+        if (cleanPhone) {
+            const digitsOnly = cleanPhone.replace(/[\s\-+()]/g, "");
+            if (!/^\d{8,15}$/.test(digitsOnly)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Nomor handphone / WhatsApp harus berisi 8-15 digit angka",
+                });
+            }
+        }
         const [existing] = await db.query("SELECT id FROM users WHERE LOWER(email) = ?", [emailClean]);
         if (existing.length > 0) {
             return res.status(400).json({
@@ -1591,7 +1913,6 @@ const createAdmin = async (req, res) => {
         const targetRole = role === "super_admin" ? "super_admin" : "admin";
         const hashedPassword = await bcrypt.hash(password.trim(), 10);
         const branch = (cabang_bengkel || "AutoCare Cikarang").trim();
-        const cleanPhone = (no_hp || "").trim();
         const initialStatus = status === "nonaktif" ? "nonaktif" : "aktif";
         const initialIsActive = initialStatus === "aktif" ? 1 : 0;
 
@@ -1898,6 +2219,7 @@ const getAuditLogs = async (req, res) => {
 module.exports = {
     login,
     getMe,
+    updateOwnProfile,
     getDashboard,
     getUsers,
     getUserDetail,
@@ -1911,6 +2233,7 @@ module.exports = {
     updateBookingStatus,
     deleteBooking,
     getServiceHistory,
+    getInvoiceDetail,
     getPayments,
     verifyPayment,
     getServices,

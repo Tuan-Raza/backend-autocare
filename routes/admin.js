@@ -13,8 +13,12 @@ router.post("/login", adminController.login);
 // ==========================================
 router.use(verifyToken, requireAdmin);
 
-// Profile
+// Profile (Admin & Super Admin - Own Account)
 router.get("/me", adminController.getMe);
+router.put("/profile", adminController.updateOwnProfile);
+
+// Workshop Identity (Read-only for Invoices & Reports - Admin & Super Admin)
+router.get("/workshop-profile", adminController.getSettings);
 
 // Dashboard
 router.get("/dashboard", adminController.getDashboard);
@@ -36,8 +40,9 @@ router.get("/bookings", adminController.getBookings);
 router.put("/bookings/:id/status", adminController.updateBookingStatus);
 router.delete("/bookings/:id", adminController.deleteBooking);
 
-// Service History
+// Service History & Invoice
 router.get("/service-history", adminController.getServiceHistory);
+router.get("/invoice/:bookingId", adminController.getInvoiceDetail);
 
 // Payments
 router.get("/payments", adminController.getPayments);
