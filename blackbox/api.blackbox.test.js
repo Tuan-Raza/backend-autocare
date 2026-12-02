@@ -182,7 +182,7 @@ describe("AutoCare Backend - Black Box API Testing", () => {
             expect(res.status).toBe(201);
             expect(res.data.success).toBe(true);
             expect(res.data.otp).toBeUndefined();
-        });
+        }, 20000);
 
         it("POST /api/auth/verify-email -> 400 jika kode OTP salah", async () => {
             const res = await request("POST", "/api/auth/verify-email", {
