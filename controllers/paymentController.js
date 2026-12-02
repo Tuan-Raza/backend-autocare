@@ -49,8 +49,8 @@ const getPaymentByBookingId = async (req, res) => {
 
         const booking = bookingRows[0];
 
-        // Validasi kepemilikan booking jika userId disertakan (dan bukan admin)
-        if (requestedUserId && req.user?.role !== "admin") {
+        // Validasi kepemilikan booking jika userId disertakan (dan bukan admin/super_admin)
+        if (requestedUserId && req.user?.role !== "admin" && req.user?.role !== "super_admin") {
             if (Number(booking.user_id) !== Number(requestedUserId)) {
                 return res.status(403).json({
                     success: false,

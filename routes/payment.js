@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const { verifyToken, requireAdmin } = require("../middleware/authMiddleware");
 
 const {
     createPayment,
@@ -19,9 +20,9 @@ router.post("/manual", submitManualPayment);
 // Status & verifikasi pembayaran
 router.get("/:orderId/status", getPaymentStatus);
 
-// Verifikasi / ACC status pembayaran (Admin / Test ACC)
-router.post("/:orderId/verify", verifyManualPayment);
-router.post("/verify", verifyManualPayment);
+// Verifikasi / ACC status pembayaran (Admin / Super Admin)
+router.post("/:orderId/verify", verifyToken, requireAdmin, verifyManualPayment);
+router.post("/verify", verifyToken, requireAdmin, verifyManualPayment);
 
 // Endpoint kompatibilitas lama
 router.post("/create", createPayment);

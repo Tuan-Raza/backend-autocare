@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 const { db } = require("../config/database");
 const { registerSSEClient } = require("../utils/notificationService");
+const { JWT_SECRET } = require("../middleware/authMiddleware");
 
 // =========================================================
 // 1. GET ALL USER NOTIFICATIONS
@@ -220,12 +221,14 @@ const registerPushToken = async (req, res) => {
 // =========================================================
 const streamNotifications = async (req, res) => {
     try {
-        // Authenticate via req.user (if header used) or via query param ?token=...
+        // Authenticate via req.user, Authorization Bearer header, or query param ?token=...
         let userId = req.user?.id;
+        const authHeader = req.headers.authorization;
+        const token = req.query.token || (authHeader && authHeader.startsWith("Bearer ") ? authHeader.split(" ")[1] : null);
 
-        if (!userId && req.query.token) {
+        if (!userId && token) {
             try {
-                const decoded = jwt.verify(req.query.token, process.env.JWT_SECRET);
+                const decoded = jwt.verify(token, JWT_SECRET);
                 userId = decoded.id;
             } catch (_) {}
         }
