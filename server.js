@@ -94,10 +94,14 @@ app.post("/api/test-email", async (req, res) => {
     }
 });
 
-const PORT = process.env.PORT
+if (require.main === module) {
+    const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, "0.0.0.0", () => {
-    console.log(
-        `AutoCare Backend berjalan di http://localhost:${PORT}`
-    );
-});
+    app.listen(PORT, "0.0.0.0", () => {
+        console.log(
+            `AutoCare Backend berjalan di http://localhost:${PORT}`
+        );
+    });
+}
+
+module.exports = app;

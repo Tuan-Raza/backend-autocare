@@ -110,6 +110,13 @@ const testConnection = async () => {
                 );
             } catch (_) {}
 
+            // Pastikan kolom id pada tabel layanan memiliki AUTO_INCREMENT
+            try {
+                await connection.query(
+                    "ALTER TABLE layanan MODIFY COLUMN id INT NOT NULL AUTO_INCREMENT"
+                );
+            } catch (_) {}
+
             // Migration Booking Audit Trail
             await ensureColumn(
                 connection,
